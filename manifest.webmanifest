@@ -1,0 +1,29 @@
+{
+  "id": "./",
+  "name": "SQL Plan Explorer",
+  "short_name": "Plan Explorer",
+  "description": "Перегляд планів виконання SQL Server (.sqlplan): граф, вузькі місця, знахідки.",
+  "lang": "uk",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101a33",
+  "theme_color": "#101a33",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "name": "SQL execution plan",
+      "accept": {
+        "application/xml": [".sqlplan"],
+        "text/xml": [".sqlplan"]
+      }
+    }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}

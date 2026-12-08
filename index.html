@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SQL Plan Explorer</title>
 <meta name="claude:search" content="SQL Plan Explorer: переглядач планів виконання SQL Server (.sqlplan, ShowPlan XML). Відкриває файл локально в браузері, малює дерево операторів з підсвіткою найдорожчих вузлів, показує знахідки (скани, lookup-и, spill, застаріла статистика, відсутні індекси) і таблицю операторів. Схожий на вікно Execution Plan у SSMS.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#101a33">
 <style>
 /* Палітра: нейтральний сіро-синій, акцент синій, червоний лише для «гарячих» вузлів. Розкладка: верхня панель, картки-підсумок, ліворуч вкладки, праворуч деталі вузла. */
 :root{--bg:#f4f6fa;--card:#ffffff;--ink:#1b2233;--mute:#667085;--line:#dfe3ec;--accent:#2457d6;--accent-ink:#ffffff;--hot:#e5483d;--high:#d92d20;--med:#c77700;--low:#2457d6;--edge:#8a94a8;--code:#eef1f7;
@@ -105,14 +109,18 @@ dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);co
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog textarea{width:100%;height:260px;font:12px var(--mono)}
 .mu{color:var(--mute)}
+#dropOv{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 16%,transparent);backdrop-filter:blur(2px);pointer-events:none}
+#dropOv[hidden]{display:none}
+#dropOv div{border:3px dashed var(--accent);border-radius:16px;background:var(--card);padding:32px 48px;font-size:20px;font-weight:600}
 </style>
 </head>
 <body>
+<div id="dropOv" hidden><div>Відпустіть файл плану, щоб відкрити</div></div>
 <header class="top">
   <h1>SQL Plan Explorer</h1>
-  <span class="sub">усе рахується в браузері, файл нікуди не надсилається</span>
   <span class="spacer"></span>
   <select id="stmtSel" aria-label="Запит у файлі" hidden></select>
+  <button id="installBtn" type="button" hidden>Встановити як застосунок</button>
   <button id="openBtn" class="primary" type="button">Відкрити .sqlplan</button>
   <button id="pasteBtn" type="button">Вставити XML</button>
   <input id="file" type="file" accept=".sqlplan,.xml,.md,.txt,.json" hidden>
@@ -120,7 +128,7 @@ dialog textarea{width:100%;height:260px;font:12px var(--mono)}
 
 <section id="empty">
   <div class="drop" id="drop">
-    <h2>Перетягніть сюди .sqlplan</h2>
+    <h2>Перетягніть .sqlplan на цю сторінку</h2>
     <p>Підійде файл із SSMS (оціночний або фактичний план), а також .md/.xml/.txt, де всередині є блок &lt;ShowPlanXML&gt;, наприклад кейс із журналу.</p>
     <div class="row"><button id="openBtn2" class="primary" type="button">Вибрати файл</button><button id="pasteBtn2" type="button">Вставити XML</button></div>
     <div id="err" role="alert"></div>
@@ -617,6 +625,7 @@ function loadText(text,name){
     const sel=$('#stmtSel');sel.innerHTML=state.plans.map((S,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(S.a.StatementType||'')+' · '+fmtCost(S.total)+' · '+esc(S.text.replace(/^\([^)]*\)\s*/,'').slice(0,60))+'</option>').join('');
     sel.hidden=state.plans.length<2;
     loadStmt(0);
+    if(name)document.title=name+' · SQL Plan Explorer';
   }catch(e){
     $('#err').textContent=(name?name+': ':'')+e.message;$('#empty').hidden=false;
   }
@@ -630,9 +639,12 @@ function init(){
   const dlg=$('#pasteDlg');
   $('#pasteBtn').onclick=$('#pasteBtn2').onclick=()=>{dlg.showModal();$('#pasteTa').focus()};
   $('#pasteForm').addEventListener('submit',e=>{if(e.submitter&&e.submitter.value==='ok'){const t=$('#pasteTa').value;setTimeout(()=>loadText(t,''),0)}});
-  window.addEventListener('dragover',e=>{e.preventDefault();$('#drop').classList.add('over')});
-  window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('#drop').classList.remove('over')});
-  window.addEventListener('drop',e=>{e.preventDefault();$('#drop').classList.remove('over');openFile(e.dataTransfer.files[0])});
+  let dc=0;
+  const hasFiles=e=>e.dataTransfer&&[...(e.dataTransfer.types||[])].includes('Files');
+  window.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();dc++;$('#dropOv').hidden=false});
+  window.addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy'});
+  window.addEventListener('dragleave',e=>{if(!hasFiles(e))return;dc=Math.max(0,dc-1);if(!dc)$('#dropOv').hidden=true});
+  window.addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();dc=0;$('#dropOv').hidden=true;const f=e.dataTransfer.files[0];if(f)openFile(f)});
   $('#stmtSel').onchange=e=>loadStmt(+e.target.value);
   $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)showTab(b.dataset.t)});
   $('#strip').addEventListener('click',e=>{const c=e.target.closest('.chip');if(c)select(state.S.byId.get(+c.dataset.id),true)});
@@ -646,6 +658,19 @@ function init(){
   $('#flt').oninput=renderTable;
   $('#cpSql').onclick=()=>copyText(state.S.text);
   $('#fmtSql').onchange=renderSql;
+  /* PWA: відкриття файлів через ОС (File Handling API), встановлення, офлайн */
+  if('launchQueue' in window){
+    launchQueue.setConsumer(async lp=>{
+      if(!lp.files||!lp.files.length)return;
+      const f=await lp.files[0].getFile();
+      loadText(await readFile(f),f.name);
+    });
+  }
+  if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
+  let dip=null;
+  window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e;$('#installBtn').hidden=false});
+  window.addEventListener('appinstalled',()=>{$('#installBtn').hidden=true});
+  $('#installBtn').onclick=async()=>{if(!dip)return;dip.prompt();try{await dip.userChoice}catch(e){}dip=null;$('#installBtn').hidden=true};
 }
 init();
 </script>
