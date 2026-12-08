@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQL Plan Explorer</title>
+<meta name="claude:search" content="SQL Plan Explorer: переглядач планів виконання SQL Server (.sqlplan, ShowPlan XML). Відкриває файл локально в браузері, малює дерево операторів з підсвіткою найдорожчих вузлів, показує знахідки (скани, lookup-и, spill, застаріла статистика, відсутні індекси) і таблицю операторів. Схожий на вікно Execution Plan у SSMS.">
+<style>
+/* Палітра: нейтральний сіро-синій, акцент синій, червоний лише для «гарячих» вузлів. Розкладка: верхня панель, картки-підсумок, ліворуч вкладки, праворуч деталі вузла. */
+:root{--bg:#f4f6fa;--card:#ffffff;--ink:#1b2233;--mute:#667085;--line:#dfe3ec;--accent:#2457d6;--accent-ink:#ffffff;--hot:#e5483d;--high:#d92d20;--med:#c77700;--low:#2457d6;--edge:#8a94a8;--code:#eef1f7;
+--ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1219;--card:#171c26;--ink:#e5e9f2;--mute:#97a1b3;--line:#29303e;--accent:#7aa2ff;--accent-ink:#0e1219;--hot:#ef5b50;--high:#ff7b72;--med:#e3a33b;--low:#7aa2ff;--edge:#6b7487;--code:#1e2431}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1219;--card:#171c26;--ink:#e5e9f2;--mute:#97a1b3;--line:#29303e;--accent:#7aa2ff;--accent-ink:#0e1219;--hot:#ef5b50;--high:#ff7b72;--med:#e3a33b;--low:#7aa2ff;--edge:#6b7487;--code:#1e2431}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--ui)}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:focus-visible,select:focus-visible,input:focus-visible,.node:focus-visible,th:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+select,input[type=text],textarea{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.top h1{font-size:16px;margin:0 6px 0 0}
+.top .sub{color:var(--mute);font-size:12px}
+.spacer{flex:1}
+#stmtSel{max-width:420px}
+#empty{margin:48px auto;max-width:640px;padding:0 16px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:40px 24px;text-align:center;background:var(--card)}
+.drop.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--card))}
+.drop h2{margin:0 0 8px;font-size:18px}
+.drop p{margin:6px 0;color:var(--mute)}
+.drop .row{display:flex;gap:8px;justify-content:center;margin-top:16px}
+#err{color:var(--high);margin-top:12px;white-space:pre-wrap}
+main{padding:12px 16px 24px;display:flex;flex-direction:column;gap:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.cd{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:0}
+.cd .l{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.cd .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.cd .s{color:var(--mute);font-size:12px;overflow-wrap:anywhere}
+.strip{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.strip .t{color:var(--mute);font-size:12px;margin-right:4px}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;max-width:100%}
+.chip b{color:var(--hot);font-variant-numeric:tabular-nums}
+.chip:hover{border-color:var(--accent)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:12px;align-items:start}
+@media (max-width:1000px){.cols{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:8px;min-width:0}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 8px;flex-wrap:wrap}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:10px 12px}
+.tabs button[aria-selected=true]{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
+.badge{display:inline-block;min-width:18px;text-align:center;background:var(--high);color:#fff;border-radius:9px;font-size:11px;padding:0 5px;margin-left:4px}
+.tab{padding:12px}
+.tab[hidden]{display:none}
+.tool{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.tool label{color:var(--mute);font-size:12px}
+#gvp{position:relative;height:min(72vh,760px);min-height:380px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:grab;touch-action:none}
+#gvp.pan{cursor:grabbing}
+#gcv{position:absolute;left:0;top:0;transform-origin:0 0}
+#gsvg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+#gsvg path{fill:none;stroke:var(--edge);opacity:.55;pointer-events:stroke}
+#gsvg path.sub{stroke-dasharray:5 4}
+.node{position:absolute;width:210px;height:68px;border:1px solid var(--line);border-radius:7px;padding:6px 9px 8px;background:color-mix(in srgb,var(--hot) calc(var(--h,0)*55%),var(--card));cursor:pointer;overflow:hidden;user-select:none}
+.node.sel{outline:2px solid var(--accent);outline-offset:1px;z-index:2}
+.node.warn{border-color:var(--med);border-width:2px}
+.node .a{display:flex;justify-content:space-between;gap:6px;font-weight:600;font-size:12.5px}
+.node .a span:first-child,.node .o,.node .m{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .a span:last-child{font-variant-numeric:tabular-nums}
+.node .o{font-size:12px}
+.node .m{font-size:11px;color:var(--mute)}
+.node .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--hot)}
+.node .tog{position:absolute;right:3px;bottom:3px;width:18px;height:18px;padding:0;line-height:15px;font-size:12px;border-radius:4px;background:var(--card)}
+.node .wi{position:absolute;right:4px;top:-1px;color:var(--med);font-size:11px}
+.hint{color:var(--mute);font-size:12px;margin-top:6px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;vertical-align:top}
+th{position:sticky;top:0;background:var(--code);font-size:12px;cursor:pointer;user-select:none}
+td.n,th.n{text-align:right}
+tr.row{cursor:pointer}
+tr.row:hover td,tr.row.sel td{background:color-mix(in srgb,var(--accent) 10%,var(--card))}
+td .pb{display:inline-block;height:6px;background:var(--hot);border-radius:3px;vertical-align:middle;margin-right:6px}
+td.wrap{white-space:normal;min-width:200px;font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
+.fi{border:1px solid var(--line);border-left:4px solid var(--low);border-radius:6px;padding:8px 12px;margin-bottom:8px;background:var(--card)}
+.fi.high{border-left-color:var(--high)}.fi.med{border-left-color:var(--med)}
+.fi h3{margin:0 0 2px;font-size:14px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.fi .sv{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--low)}
+.fi.high .sv{color:var(--high)}.fi.med .sv{color:var(--med)}
+.fi p{margin:2px 0;overflow-wrap:anywhere}
+.fi .fx{color:var(--mute)}
+.fi pre{margin:6px 0 0}
+pre{background:var(--code);border-radius:6px;padding:8px 10px;margin:0;font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto}
+h4{margin:14px 0 6px;font-size:13px}
+#side{padding:12px;position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto}
+#side h2{font-size:15px;margin:0}
+#side .ob{color:var(--mute);overflow-wrap:anywhere}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0;font-variant-numeric:tabular-nums}
+.kv dt{color:var(--mute)}.kv dd{margin:0;text-align:right}
+.sec{margin-top:10px}
+.sec h5{margin:0 0 3px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+.sec pre{max-height:180px}
+details summary{cursor:pointer;color:var(--mute);font-size:12px}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);width:min(720px,92vw)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog textarea{width:100%;height:260px;font:12px var(--mono)}
+.mu{color:var(--mute)}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>SQL Plan Explorer</h1>
+  <span class="sub">усе рахується в браузері, файл нікуди не надсилається</span>
+  <span class="spacer"></span>
+  <select id="stmtSel" aria-label="Запит у файлі" hidden></select>
+  <button id="openBtn" class="primary" type="button">Відкрити .sqlplan</button>
+  <button id="pasteBtn" type="button">Вставити XML</button>
+  <input id="file" type="file" accept=".sqlplan,.xml,.md,.txt,.json" hidden>
+</header>
+
+<section id="empty">
+  <div class="drop" id="drop">
+    <h2>Перетягніть сюди .sqlplan</h2>
+    <p>Підійде файл із SSMS (оціночний або фактичний план), а також .md/.xml/.txt, де всередині є блок &lt;ShowPlanXML&gt;, наприклад кейс із журналу.</p>
+    <div class="row"><button id="openBtn2" class="primary" type="button">Вибрати файл</button><button id="pasteBtn2" type="button">Вставити XML</button></div>
+    <div id="err" role="alert"></div>
+  </div>
+</section>
+
+<main id="app" hidden>
+  <section class="cards" id="cards"></section>
+  <section class="strip" id="strip"></section>
+  <div class="cols">
+    <div class="panel">
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" data-t="graph" aria-selected="true">Граф плану</button>
+        <button role="tab" data-t="table" aria-selected="false">Оператори</button>
+        <button role="tab" data-t="find" aria-selected="false">Знахідки <span class="badge" id="fcount">0</span></button>
+        <button role="tab" data-t="idx" aria-selected="false">Індекси і статистика</button>
+        <button role="tab" data-t="sql" aria-selected="false">SQL</button>
+      </div>
+      <div class="tab" id="tab-graph">
+        <div class="tool">
+          <label for="metric">Колір за</label><select id="metric"></select>
+          <button id="fit" type="button">Вмістити</button>
+          <button id="z100" type="button">100%</button>
+          <button id="expAll" type="button">Розгорнути все</button>
+          <button id="colAll" type="button">Згорнути гілки</button>
+        </div>
+        <div id="gvp" tabindex="0" aria-label="Граф плану">
+          <div id="gcv"><svg id="gsvg"></svg><div id="gnodes"></div></div>
+        </div>
+        <p class="hint">Корінь зліва, дані течуть справа наліво. Товщина лінії відповідає кількості рядків. Колесо миші: масштаб, перетягування: переміщення, клік: деталі вузла.</p>
+      </div>
+      <div class="tab" id="tab-table" hidden>
+        <div class="tool"><label for="flt">Фільтр</label><input id="flt" type="text" placeholder="оператор або таблиця"></div>
+        <div class="tw"><table id="otable"></table></div>
+      </div>
+      <div class="tab" id="tab-find" hidden></div>
+      <div class="tab" id="tab-idx" hidden></div>
+      <div class="tab" id="tab-sql" hidden>
+        <div class="tool"><button id="cpSql" type="button">Копіювати SQL</button><label><input type="checkbox" id="fmtSql" checked> розбити по ключових словах</label></div>
+        <pre id="sqlpre"></pre>
+      </div>
+    </div>
+    <aside class="panel" id="side" aria-live="polite"></aside>
+  </div>
+</main>
+
+<dialog id="pasteDlg">
+  <form method="dialog" id="pasteForm">
+    <h3 style="margin-top:0">Вставте XML плану</h3>
+    <textarea id="pasteTa" placeholder="&lt;ShowPlanXML …&gt; … &lt;/ShowPlanXML&gt;"></textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+      <button value="cancel" type="submit">Скасувати</button>
+      <button id="pasteOk" class="primary" value="ok" type="submit">Показати</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=(n,d=0)=>n==null||isNaN(n)?'—':Number(n).toLocaleString('uk-UA',{maximumFractionDigits:d});
+const fmtCost=c=>c>=100?fmt(c,0):c>=1?fmt(c,2):fmt(c,4);
+const fmtKB=kb=>kb==null||isNaN(kb)?'—':kb>=1048576?(kb/1048576).toFixed(1)+' ГБ':kb>=1024?(kb/1024).toFixed(1)+' МБ':kb+' КБ';
+const strip=s=>String(s||'').replace(/[\[\]]/g,'');
+const kids=(e,n)=>e?[...e.children].filter(c=>c.localName===n):[];
+const kid=(e,n)=>e?[...e.children].find(c=>c.localName===n):null;
+const num=(e,a)=>{const v=e&&e.getAttribute(a);return v==null||v===''?null:parseFloat(v)};
+const attrs=e=>{const o={};for(const a of e.attributes)o[a.name]=a.value;return o};
+const cref=e=>{const t=e.getAttribute('Alias')||e.getAttribute('Table')||'';const c=e.getAttribute('Column')||'';return (t?strip(t)+'.':'')+strip(c)};
+const NW=210,NH=68,GX=64,GY=12;
+const state={plans:[],S:null,sel:null,metric:'cost',sort:{k:'pct',d:-1},view:{x:16,y:16,k:1}};
+
+/* ---------- читання файлу ---------- */
+async function readFile(file){
+  const buf=await file.arrayBuffer(),u=new Uint8Array(buf);
+  let enc='utf-8';
+  if(u[0]===0xFF&&u[1]===0xFE)enc='utf-16le';
+  else if(u[0]===0xFE&&u[1]===0xFF)enc='utf-16be';
+  else if(u.length>3&&u[1]===0&&u[3]===0)enc='utf-16le';
+  return new TextDecoder(enc).decode(buf);
+}
+
+/* ---------- розбір плану ---------- */
+function parsePlan(text){
+  const end='</ShowPlanXML>',a=text.indexOf('<ShowPlanXML'),b=text.lastIndexOf(end);
+  if(a<0||b<a)throw new Error('У тексті немає блоку <ShowPlanXML>…</ShowPlanXML>. Перевірте, що це файл плану.');
+  const doc=new DOMParser().parseFromString(text.slice(a,b+end.length),'application/xml');
+  const pe=doc.getElementsByTagName('parsererror')[0];
+  if(pe)throw new Error('XML пошкоджений: '+pe.textContent.slice(0,240));
+  const rootA=attrs(doc.documentElement),out=[];
+  for(const el of doc.getElementsByTagNameNS('*','*')){
+    if(/^Stmt/.test(el.localName)&&kid(el,'QueryPlan')&&kid(kid(el,'QueryPlan'),'RelOp'))out.push(buildStmt(el,rootA));
+  }
+  if(!out.length)throw new Error('У файлі немає жодного оператора RelOp (можливо, це не план запиту).');
+  return out;
+}
+function collect(el,inScalar,out){
+  for(const c of el.children){
+    if(c.localName==='RelOp')out.push({el:c,sub:inScalar});
+    else collect(c,inScalar||c.localName==='ScalarOperator',out);
+  }
+}
+function parseWarn(w){
+  const out=[];if(!w)return out;
+  for(const a of w.attributes){
+    if(a.name==='NoJoinPredicate')out.push({sev:'high',title:'Немає предиката з’єднання',text:'Join без умови: декартів добуток.',fix:'Додайте умову з’єднання між таблицями.'});
+    else if(a.name==='UnmatchedIndexes')out.push({sev:'med',title:'Індекси не підійшли',text:'Фільтровані індекси не використані через параметризацію.',fix:'Розгляньте OPTION (RECOMPILE) або явні значення.'});
+    else out.push({sev:'low',title:a.name,text:a.name+'='+a.value,fix:''});
+  }
+  for(const c of w.children){
+    const A=attrs(c),n=c.localName;
+    if(n==='SpillToTempDb')out.push({sev:'high',title:'Spill у tempdb',text:'Рівень '+(A.SpillLevel||'?')+', потоків: '+(A.SpilledThreadCount||'?'),fix:'Оператору не вистачило пам’яті: поліпшіть оцінку рядків (статистика) або зменшіть ширину рядків.'});
+    else if(n==='SortSpillDetails'||n==='HashSpillDetails')out.push({sev:'high',title:(n==='SortSpillDetails'?'Spill сортування':'Spill hash-таблиці'),text:'grant '+fmtKB(+A.GrantedMemoryKb)+', використано '+fmtKB(+A.UsedMemoryKb)+', запис у tempdb '+fmt(+A.WritesToTempDb)+' стор.',fix:'Поліпшіть оцінку кардинальності або зменшіть обсяг даних до сортування/hash.'});
+    else if(n==='ColumnsWithNoStatistics')out.push({sev:'med',title:'Немає статистики',text:[...c.children].map(cref).join(', '),fix:'Створіть статистику або увімкніть AUTO_CREATE_STATISTICS.'});
+    else if(n==='ColumnsWithStaleStatistics')out.push({sev:'med',title:'Застаріла статистика',text:[...c.children].map(cref).join(', '),fix:'UPDATE STATISTICS … WITH FULLSCAN.'});
+    else if(n==='PlanAffectingConvert'){const seek=A.ConvertIssue==='Seek Plan';out.push({sev:seek?'high':'med',title:'Неявне перетворення типів ('+(A.ConvertIssue||'')+')',text:A.Expression||'',fix:seek?'Через перетворення неможливий Seek по індексу. Приведіть тип параметра до типу колонки.':'Перетворення псує оцінку рядків. Узгодьте типи параметра і колонки.'})}
+    else if(n==='Wait')out.push({sev:'low',title:'Очікування '+(A.WaitType||''),text:'час '+(A.WaitTime||'?')+' мс',fix:''});
+    else if(n==='MemoryGrantWarning')out.push({sev:'med',title:'Memory grant: '+(A.GrantWarningKind||''),text:'запит '+fmtKB(+A.RequestedMemory)+', виділено '+fmtKB(+A.GrantedMemory)+', використано '+fmtKB(+A.MaxUsedMemory),fix:''});
+    else out.push({sev:'low',title:n,text:Object.entries(A).map(([k,v])=>k+'='+v).join(' '),fix:''});
+  }
+  return out;
+}
+function buildStmt(st,rootA){
+  const qp=kid(st,'QueryPlan'),rootEl=kid(qp,'RelOp');
+  const S={st,qp,a:attrs(st),qa:attrs(qp),rootA,nodes:[],byId:new Map(),text:st.getAttribute('StatementText')||''};
+  S.root=buildNode(rootEl,null,false,S);
+  S.total=S.root.cost||parseFloat(S.a.StatementSubTreeCost)||0;
+  S.hasActual=S.nodes.some(n=>n.act);
+  for(const n of S.nodes){
+    const cs=n.children.reduce((s,c)=>s+c.cost,0);
+    n.self=Math.max(0,n.cost-cs);
+    n.pct=S.total?n.self/S.total*100:0;
+  }
+  if(S.hasActual){
+    const rootEl_=S.root.act?S.root.act.elapsed:0;
+    S.totReads=S.nodes.reduce((s,n)=>s+(n.act?n.act.lreads:0),0);
+    for(const n of S.nodes){
+      if(!n.act){n.selfMs=0;continue}
+      if(n.act.batch)n.selfMs=n.act.elapsed;
+      else n.selfMs=Math.max(0,n.act.elapsed-n.children.filter(c=>!c.sub&&c.act).reduce((s,c)=>s+c.act.elapsed,0));
+      n.timePct=rootEl_?n.selfMs/rootEl_*100:0;
+      n.readPct=S.totReads?n.act.lreads/S.totReads*100:0;
+    }
+  }
+  S.warns=parseWarn(kid(qp,'Warnings'));
+  S.params=kids(kid(qp,'ParameterList'),'ColumnReference').map(attrs);
+  S.missing=kids(kid(qp,'MissingIndexes'),'MissingIndexGroup').map(g=>{
+    const mi=kid(g,'MissingIndex'),cg={EQUALITY:[],INEQUALITY:[],INCLUDE:[]};
+    kids(mi,'ColumnGroup').forEach(x=>kids(x,'Column').forEach(c=>cg[x.getAttribute('Usage')].push(c.getAttribute('Name'))));
+    const t=mi.getAttribute('Table'),sc=mi.getAttribute('Schema');
+    const keys=[...cg.EQUALITY,...cg.INEQUALITY];
+    const nm='IX_'+strip(t)+'_'+keys.map(strip).join('_').slice(0,60);
+    const script='CREATE NONCLUSTERED INDEX ['+nm+']\n  ON '+sc+'.'+t+' ('+keys.join(', ')+')'+(cg.INCLUDE.length?'\n  INCLUDE ('+cg.INCLUDE.join(', ')+')':'')+';';
+    return {impact:parseFloat(g.getAttribute('Impact')),table:strip(t),script};
+  });
+  S.stats=kids(kid(qp,'OptimizerStatsUsage'),'StatisticsInfo').map(attrs);
+  S.udf=[...new Set([...qp.getElementsByTagNameNS('*','UserDefinedFunction')].map(e=>e.getAttribute('FunctionName')))];
+  S.finds=analyze(S);
+  return S;
+}
+function buildNode(el,parent,sub,S){
+  const n={el,a:attrs(el),id:+el.getAttribute('NodeId'),parent,children:[],sub,collapsed:false,depth:parent?parent.depth+1:0};
+  S.nodes.push(n);S.byId.set(n.id,n);
+  const skip=['OutputList','Warnings','RunTimeInformation','MemoryFractions'];
+  n.opEl=[...el.children].find(c=>!skip.includes(c.localName))||null;
+  n.phys=n.a.PhysicalOp||'';n.log=n.a.LogicalOp||'';
+  n.isLookup=n.phys==='RID Lookup'||(n.opEl&&n.opEl.getAttribute('Lookup')==='1');
+  n.label=n.isLookup&&n.phys!=='RID Lookup'?'Key Lookup':n.phys;
+  n.objs=n.opEl?kids(n.opEl,'Object').map(attrs):[];
+  n.er=num(el,'EstimateRows')||0;
+  n.ex=1+(num(el,'EstimateRebinds')||0)+(num(el,'EstimateRewinds')||0);
+  n.erAll=n.er*n.ex;
+  n.cost=num(el,'EstimatedTotalSubtreeCost')||0;
+  n.rowsRead=num(el,'EstimatedRowsRead');n.tableCard=num(el,'TableCardinality');
+  n.rowSize=num(el,'AvgRowSize')||0;
+  const pr=n.opEl&&kid(n.opEl,'Predicate');
+  const so=pr&&kid(pr,'ScalarOperator');
+  n.pred=so?(so.getAttribute('ScalarString')||'(складений вираз)'):null;
+  n.hasSeek=!!(n.opEl&&kid(n.opEl,'SeekPredicates'));
+  const rt=kid(el,'RunTimeInformation');
+  if(rt){
+    const th=kids(rt,'RunTimeCountersPerThread');
+    if(th.length){
+      const s=k=>th.reduce((t,e)=>t+(num(e,k)||0),0);
+      n.act={rows:s('ActualRows'),rowsRead:s('ActualRowsRead'),execs:s('ActualExecutions'),elapsed:Math.max(...th.map(e=>num(e,'ActualElapsedms')||0)),cpu:s('ActualCPUms'),lreads:s('ActualLogicalReads'),preads:s('ActualPhysicalReads'),batch:th[0].getAttribute('ActualExecutionMode')==='Batch'};
+    }
+  }
+  n.warns=parseWarn(kid(el,'Warnings'));
+  const subs=[];collect(el,false,subs);
+  for(const c of subs)n.children.push(buildNode(c.el,n,c.sub,S));
+  return n;
+}
+function objName(n){
+  const o=n.objs[0];if(!o)return '';
+  let s=strip(o.Table||'');if(o.Alias&&strip(o.Alias)!==s)s+=' ('+strip(o.Alias)+')';
+  if(o.Index)s+=' · '+strip(o.Index);
+  return s;
+}
+
+/* ---------- аналіз ---------- */
+const NPR={MaxDOPSetToOne:'MAXDOP = 1 (сервер, Resource Governor або OPTION (MAXDOP 1))',NoParallelPlansInDesktopOrExpressEdition:'редакція SQL Server без паралелізму',CouldNotGenerateValidParallelPlan:'не вдалося побудувати валідний паралельний план',TSQLUserDefinedFunctionsNotParallelizable:'скалярна UDF блокує паралелізм',NonParallelizableIntrinsicFunction:'вбудована функція, що не паралелізується',EstimatedDOPIsOne:'оцінений DOP = 1',QueryHintNoParallelSet:'OPTION (MAXDOP 1) у запиті'};
+function analyze(S){
+  const F=[],add=(sev,title,detail,fix,node,code)=>F.push({sev,title,detail,fix,node,code});
+  for(const n of S.nodes){
+    const lbl='#'+n.id+' '+n.label+(objName(n)?' — '+objName(n):'');
+    n.warns.forEach(w=>add(w.sev,w.title,lbl+': '+w.text,w.fix,n));
+    if(['Table Scan','Clustered Index Scan','Index Scan'].includes(n.phys)&&!n.isLookup){
+      const rr=(n.rowsRead!=null?n.rowsRead:(n.tableCard!=null?n.tableCard:n.er))*n.ex;
+      const sev=n.pct>=15?'high':n.pct>=5?'med':rr>=1e5?'low':null;
+      if(sev)add(sev,n.phys+' по '+objName(n),lbl+': читає ≈ '+fmt(rr)+' рядків, '+n.pct.toFixed(1)+'% вартості'+(n.pred?'; фільтр залишає ≈ '+fmt(n.erAll):'; без фільтра'),
+        n.pred?'Фільтр застосовується вже після читання: перевірте SARGability (функції або CAST над колонкою, LIKE ’%x’, OR) і додайте індекс по колонках предиката.':'Читається вся таблиця: чи потрібні всі рядки і колонки? Вужчий покриваючий індекс зменшить обсяг читання.',n,n.pred);
+    }
+    if(n.isLookup){
+      const ex=n.act?n.act.execs:n.ex;
+      const sev=n.pct>=15?'high':(n.pct>=5||(ex>=1e4&&n.pct>=1))?'med':(n.pct>=1&&ex>=500)?'low':null;
+      if(sev)add(sev,n.label+' виконується ≈ '+fmt(ex)+' разів',lbl+': '+n.pct.toFixed(1)+'% вартості','Додайте потрібні колонки в INCLUDE індексу, що використовується для Seek, або зменште список колонок у SELECT.',n);
+    }
+    if(n.phys==='Nested Loops'&&n.children.length>=2){
+      const inn=n.children.find((c,i)=>i>0&&!c.sub);
+      if(inn){
+        const ex=inn.act?inn.act.execs:inn.ex,share=S.total?inn.cost/S.total*100:0;
+        if(ex>=1000&&share>=2)add(share>=15?'high':share>=5?'med':'low','Nested Loops: внутрішня гілка ≈ '+fmt(ex)+' разів','#'+n.id+' → внутрішня гілка #'+inn.id+' ('+inn.label+'), '+share.toFixed(1)+'% вартості плану','Якщо зовнішня гілка оцінена неточно, оновіть статистику. Інакше перевірте Hash/Merge Join (для експерименту OPTION (HASH JOIN)) або покриваючий індекс для внутрішньої сторони.',n);
+      }
+    }
+    if(n.act){
+      const e=n.erAll,a=n.act.rows,r=(Math.max(a,e)+1)/(Math.min(a,e)+1);
+      if(r>=10&&Math.max(a,e)>=1000)add(r>=100&&Math.max(a,e)>=1e4?'high':'med','Оцінка рядків хибна в '+fmt(r)+' разів','#'+n.id+' '+n.label+': оцінка '+fmt(e)+', факт '+fmt(a)+(a>e?' (факт більший)':' (факт менший)'),'Оновіть статистику (FULLSCAN), перевірте parameter sniffing, табличні змінні та складні предикати.',n);
+    }
+    if(n.phys==='Sort'&&n.pct>=3)add(n.pct>=15?'high':n.pct>=5?'med':'low','Сортування '+n.pct.toFixed(1)+'% вартості','#'+n.id+' Sort потребує memory grant і може піти в spill','Індекс із потрібним порядком ключа прибере Sort. Зменште кількість і ширину рядків перед сортуванням.',n);
+    if(n.phys==='Hash Match'&&n.pct>=10)add('med','Hash Match '+n.pct.toFixed(1)+'% вартості','#'+n.id+' '+n.log+': будує hash-таблицю в пам’яті','Перевірте оцінку рядків для build-сторони та наявність індексів по ключах з’єднання.',n);
+    if(/Spool/.test(n.phys)&&n.pct>=2){
+      const idx=n.phys==='Index Spool';
+      add(idx?(n.pct>=10?'high':'med'):'low',n.phys+' ('+n.log+') '+n.pct.toFixed(1)+'%','#'+n.id+(idx?': оптимізатор будує тимчасовий індекс у tempdb під час виконання':': тимчасове сховище в tempdb'),idx?'Eager Index Spool майже завжди означає відсутній індекс по ключах пошуку/з’єднання на цій таблиці.':'',n);
+    }
+    if(n.opEl&&n.opEl.getAttribute('ManyToMany')==='1')add('med','Many-to-many Merge Join','#'+n.id+': worktable у tempdb через дублікати ключів','Перевірте унікальність ключів з’єднання.',n);
+  }
+  let wide=null;for(const n of S.nodes)if(n.rowSize>=4000&&n.er>=1&&(!wide||n.rowSize>wide.rowSize))wide=n;
+  if(wide)add('low','Дуже широкі рядки: до '+fmt(wide.rowSize)+' байт','#'+wide.id+' '+wide.label+', ≈ '+fmt(wide.erAll)+' рядків','Вибирайте лише потрібні колонки: широкі рядки роздувають memory grant, sort/hash і трафік.',wide);
+  const mg=kid(S.qp,'MemoryGrantInfo');
+  if(mg){
+    const des=num(mg,'RequestedMemory')??num(mg,'DesiredMemory')??num(mg,'SerialDesiredMemory'),gr=num(mg,'GrantedMemory'),used=num(mg,'MaxUsedMemory');
+    if(des>=512*1024)add('med','Запит бажає ≈ '+fmtKB(des)+' пам’яті','Бажаний memory grant великий: можливе очікування RESOURCE_SEMAPHORE на завантаженому сервері.','Зменшіть ширину рядків і кількість Sort/Hash, поліпшіть оцінку рядків.');
+    if(S.hasActual&&gr>=100*1024&&used<gr*0.1)add('low','Надлишковий memory grant','Виділено '+fmtKB(gr)+', використано '+fmtKB(used),'Імовірно завищена оцінка рядків.');
+  }
+  S.warns.forEach(w=>add(w.sev,w.title,w.text,w.fix));
+  const npr=S.qa.NonParallelPlanReason;
+  if(npr&&S.total>=5)add('low','План послідовний: '+(NPR[npr]||npr),'Вартість '+fmtCost(S.total)+' перевищує поріг паралелізму, але паралельний план не використано.','Якщо MAXDOP = 1 не навмисний, паралелізм може прискорити важкі скани й агрегації.');
+  const ea=S.a.StatementOptmEarlyAbortReason;
+  if(ea==='TimeOut'||ea==='MemoryLimitExceeded')add('med','Оптимізатор завершив пошук достроково ('+ea+')','План міг бути неоптимальним: запит дуже складний.','Спростіть запит, розбийте на кроки з тимчасовими таблицями.');
+  const ct=+S.qa.CompileTime;
+  if(ct>=500)add('low','Довга компіляція: '+fmt(ct)+' мс','CPU '+fmt(+S.qa.CompileCPU)+' мс, пам’ять '+fmtKB(+S.qa.CompileMemory),'Для запиту, що часто виконується, важливо, щоб план кешувався (параметризація).');
+  if(S.udf.length)add('med','Скалярні UDF у плані',S.udf.join(', '),'Скалярна UDF виконується по рядку і блокує паралелізм (до inlining у SQL 2019+).');
+  const sn=S.params.filter(p=>p.ParameterCompiledValue&&p.ParameterRuntimeValue&&p.ParameterCompiledValue!==p.ParameterRuntimeValue);
+  if(sn.length)add('low','Значення параметрів при компіляції і виконанні різні',sn.map(p=>strip(p.Column)+': '+p.ParameterCompiledValue+' → '+p.ParameterRuntimeValue).join('; '),'Ознака parameter sniffing: перевірте OPTION (RECOMPILE) або OPTIMIZE FOR.');
+  const card={};for(const n of S.nodes){const o=n.objs[0];if(o&&n.tableCard!=null)card[strip(o.Table)]=Math.max(card[strip(o.Table)]||0,n.tableCard)}
+  const stale=new Map(),lowS=new Map();
+  for(const s of S.stats){
+    const t=strip(s.Table),tc=card[t],mod=+s.ModificationCount;
+    if(tc>=1000&&mod>=500&&mod/tc>=0.2){if(!stale.has(t))stale.set(t,{tc,s:[],sc:s.Schema});stale.get(t).s.push(s)}
+    else if(tc>=1e6&&+s.SamplingPercent<5&&mod/tc>=0.05){if(!lowS.has(t))lowS.set(t,{tc,s:[]});lowS.get(t).s.push(s)}
+  }
+  for(const [t,o] of lowS)add('low','Мала вибірка статистики: '+t,o.s.length+' стат. зі вибіркою < 5% при ≈ '+fmt(o.tc)+' рядків (напр. '+o.s[0].Statistics+': '+fmt(+o.s[0].SamplingPercent,1)+'%, змін '+fmt(+o.s[0].ModificationCount)+')','При нерівномірному розподілі значень оцінки неточні: розгляньте FULLSCAN.');
+  for(const [t,o] of stale){
+    const w=o.s.sort((a,b)=>b.ModificationCount-a.ModificationCount)[0];
+    add('med','Застаріла статистика: '+t,o.s.length+' стат. з великою кількістю змін; найбільше в '+w.Statistics+': '+fmt(+w.ModificationCount)+' змін із ≈ '+fmt(o.tc)+' рядків, оновлено '+(w.LastUpdate||'').slice(0,10)+', вибірка '+fmt(+w.SamplingPercent,1)+'%.','Оновіть статистику, тоді оцінки рядків у плані стануть точнішими.',null,'UPDATE STATISTICS '+o.sc+'.['+t+'] WITH FULLSCAN;');
+  }
+  S.missing.forEach(m=>add(m.impact>=70?'high':m.impact>=30?'med':'low','Відсутній індекс на '+m.table+' (виграш ≈ '+fmt(m.impact,1)+'%)','Оптимізатор запропонував індекс.','Перед створенням звірте з наявними індексами, щоб не дублювати.',null,m.script));
+  const rk={high:0,med:1,low:2};
+  F.sort((a,b)=>rk[a.sev]-rk[b.sev]||((b.node?b.node.pct:0)-(a.node?a.node.pct:0)));
+  return F;
+}
+
+/* ---------- підсумок ---------- */
+function renderCards(S){
+  const mg=kid(S.qp,'MemoryGrantInfo'),hw=kid(S.qp,'OptimizerHardwareDependentProperties');
+  const des=mg&&(num(mg,'RequestedMemory')??num(mg,'DesiredMemory')??num(mg,'SerialDesiredMemory'));
+  const c=[
+    ['Вартість плану',fmtCost(S.total),(S.hasActual?'фактичний план':'оціночний план')+' · рівень '+(S.a.StatementOptmLevel||'?')+(S.a.StatementOptmEarlyAbortReason?' · '+S.a.StatementOptmEarlyAbortReason:'')],
+    ['Рядків (оцінка)',fmt(+S.a.StatementEstRows),S.root.act?'факт: '+fmt(S.root.act.rows):'тип: '+(S.a.StatementType||'')],
+    ['Компіляція',S.qa.CompileTime?fmt(+S.qa.CompileTime)+' мс':'—','CPU '+fmt(+S.qa.CompileCPU)+' мс · '+fmtKB(+S.qa.CompileMemory)],
+    ['Паралелізм',S.root.a.Parallel==='1'||S.nodes.some(n=>n.a.Parallel==='1')?'паралельний':'послідовний',S.qa.NonParallelPlanReason?(NPR[S.qa.NonParallelPlanReason]||S.qa.NonParallelPlanReason):(hw?'доступний DOP '+(hw.getAttribute('EstimatedAvailableDegreeOfParallelism')||'?'):'')],
+    ['Пам’ять запиту',des!=null?fmtKB(des):'—',mg?('виділено '+fmtKB(num(mg,'GrantedMemory'))+' · використано '+fmtKB(num(mg,'MaxUsedMemory'))):''],
+    ['Сервер / CE',S.rootA.Build||'—','CE '+(S.a.CardinalityEstimationModelVersion||'?')+(S.a.QueryHash?' · hash '+S.a.QueryHash:'')]
+  ];
+  $('#cards').innerHTML=c.map(x=>'<div class="cd"><div class="l">'+esc(x[0])+'</div><div class="v">'+esc(x[1])+'</div><div class="s">'+esc(x[2])+'</div></div>').join('');
+}
+function metricVal(n){return state.metric==='time'?(n.timePct||0):state.metric==='reads'?(n.readPct||0):n.pct}
+function renderStrip(S){
+  const top=[...S.nodes].sort((a,b)=>metricVal(b)-metricVal(a)).slice(0,6).filter(n=>metricVal(n)>0);
+  $('#strip').innerHTML='<span class="t">Найдорожчі оператори:</span>'+top.map(n=>'<span class="chip" data-id="'+n.id+'" tabindex="0">#'+n.id+' '+esc(n.label)+(objName(n)?' · '+esc(objName(n)):'')+' <b>'+metricVal(n).toFixed(1)+'%</b></span>').join('');
+}
+
+/* ---------- граф ---------- */
+function layout(S){
+  S.nodes.forEach(n=>n.vis=false);
+  let y=0;
+  (function go(n){
+    n.vis=true;n.x=n.depth*(NW+GX);
+    const ch=n.collapsed?[]:n.children;
+    if(!ch.length){n.y=y;y+=NH+GY}
+    else{ch.forEach(go);n.y=(ch[0].y+ch[ch.length-1].y)/2}
+  })(S.root);
+  S.gw=Math.max(...S.nodes.filter(n=>n.vis).map(n=>n.x))+NW;S.gh=y;
+}
+function descCount(n){return n.children.reduce((s,c)=>s+1+descCount(c),0)}
+function renderGraph(){
+  const S=state.S;layout(S);
+  const mx=25;
+  let html='',paths='';
+  for(const n of S.nodes){
+    if(!n.vis)continue;
+    const v=metricVal(n),h=Math.pow(Math.min(1,v/mx),.75);
+    const o=objName(n),rows=n.act?'факт '+fmt(n.act.rows)+' · оц. '+fmt(n.erAll):'≈ '+fmt(n.erAll)+' рядк.'+(n.ex>1?' × '+fmt(n.ex):'');
+    const warn=n.warns.some(w=>w.sev!=='low');
+    const tog=n.children.length?'<button class="tog" type="button" data-tog="'+n.id+'" title="'+(n.collapsed?'Розгорнути ('+descCount(n)+')':'Згорнути гілку')+'">'+(n.collapsed?'+':'−')+'</button>':'';
+    html+='<div class="node'+(state.sel===n?' sel':'')+(warn?' warn':'')+'" data-id="'+n.id+'" tabindex="0" style="left:'+n.x+'px;top:'+n.y+'px;--h:'+h.toFixed(3)+'" title="'+esc('#'+n.id+' '+n.label+(n.log&&n.log!==n.phys?' ('+n.log+')':'')+(o?'\n'+o:'')+'\nвласна вартість '+n.pct.toFixed(2)+'%')+'">'
+      +'<div class="a"><span>'+esc(n.label)+(n.sub?' ⤷':'')+'</span><span>'+v.toFixed(1)+'%</span></div>'
+      +'<div class="o">'+esc(o||(n.log!==n.phys?n.log:' '))+'</div>'
+      +'<div class="m">'+esc(rows)+'</div>'
+      +(warn?'<span class="wi">⚠</span>':'')+tog+'<div class="bar" style="width:'+Math.min(100,v/mx*100)+'%"></div></div>';
+    if(!n.collapsed)for(const c of n.children){
+      const x1=c.x,y1=c.y+NH/2,x2=n.x+NW,y2=n.y+NH/2,m=(x1+x2)/2,r=c.act?c.act.rows:c.erAll,w=Math.max(1,Math.min(14,Math.log10(r+1)*1.7));
+      paths+='<path'+(c.sub?' class="sub"':'')+' d="M'+x1+' '+y1+' H'+m+' V'+y2+' H'+x2+'" stroke-width="'+w.toFixed(1)+'"><title>'+esc('#'+c.id+' → #'+n.id+': '+fmt(r)+' рядків')+'</title></path>';
+    }
+  }
+  $('#gnodes').innerHTML=html;
+  const sv=$('#gsvg');sv.setAttribute('width',S.gw);sv.setAttribute('height',S.gh);sv.innerHTML=paths;
+}
+function applyView(){const v=state.view;$('#gcv').style.transform='translate('+v.x+'px,'+v.y+'px) scale('+v.k+')'}
+function fitView(){ state.fitted=true;
+  const S=state.S,vp=$('#gvp'),k=Math.max(.2,Math.min(1,(vp.clientWidth-32)/S.gw,(vp.clientHeight-32)/S.gh));
+  state.view={x:16,y:16,k};applyView();
+}
+function focusNode(n){
+  const vp=$('#gvp'),k=Math.max(state.view.k,.7);
+  state.view={k,x:vp.clientWidth/2-(n.x+NW/2)*k,y:vp.clientHeight/2-(n.y+NH/2)*k};applyView();
+}
+function expandTo(n){for(let p=n.parent;p;p=p.parent)p.collapsed=false}
+function select(n,focus){
+  state.sel=n;if(n)expandTo(n);
+  renderGraph();renderTable();renderSide();
+  if(focus){showTab('graph');requestAnimationFrame(()=>focusNode(n))}
+}
+function initGraphEvents(){
+  const vp=$('#gvp');let drag=null,moved=false;
+  vp.addEventListener('wheel',e=>{
+    e.preventDefault();const r=vp.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,v=state.view;
+    const nk=Math.min(2,Math.max(.12,v.k*(e.deltaY<0?1.12:1/1.12)));
+    v.x=mx-(mx-v.x)*nk/v.k;v.y=my-(my-v.y)*nk/v.k;v.k=nk;applyView();
+  },{passive:false});
+  vp.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,vx:state.view.x,vy:state.view.y};moved=false});
+  window.addEventListener('pointermove',e=>{
+    if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(!moved&&Math.hypot(dx,dy)>4){moved=true;vp.classList.add('pan')}
+    if(moved){state.view.x=drag.vx+dx;state.view.y=drag.vy+dy;applyView()}
+  });
+  window.addEventListener('pointerup',()=>{drag=null;vp.classList.remove('pan')});
+  vp.addEventListener('click',e=>{
+    if(moved){moved=false;return}
+    const t=e.target.closest('[data-tog]');
+    if(t){const n=state.S.byId.get(+t.dataset.tog);n.collapsed=!n.collapsed;renderGraph();return}
+    const nd=e.target.closest('.node');
+    if(nd)select(state.S.byId.get(+nd.dataset.id),false);
+  });
+  vp.addEventListener('keydown',e=>{if(e.key==='Enter'){const nd=e.target.closest('.node');if(nd)select(state.S.byId.get(+nd.dataset.id),false)}});
+  $('#fit').onclick=fitView;
+  $('#z100').onclick=()=>{state.view.k=1;applyView()};
+  $('#expAll').onclick=()=>{state.S.nodes.forEach(n=>n.collapsed=false);renderGraph()};
+  $('#colAll').onclick=()=>{state.S.nodes.forEach(n=>{n.collapsed=n.depth>=3&&n.children.length>0&&n.depth%1===0&&n.depth===3});renderGraph();fitView()};
+  $('#metric').onchange=e=>{state.metric=e.target.value;renderStrip(state.S);renderGraph();renderTable()};
+}
+
+/* ---------- таблиця операторів ---------- */
+function renderTable(){
+  const S=state.S,act=S.hasActual,f=($('#flt').value||'').toLowerCase();
+  const C=[['id','#',n=>n.id,1],['op','Оператор',n=>n.label+(n.log&&n.log!==n.phys?' ('+n.log+')':''),0],['obj','Об’єкт',objName,0],['pct','Власна вартість',n=>n.pct,1],['cost','Subtree',n=>n.cost,1],['er','Рядків (оцінка)',n=>n.erAll,1],['ex','Виконань (оцінка)',n=>n.ex,1]];
+  if(act)C.push(['ar','Рядків (факт)',n=>n.act?n.act.rows:null,1],['rt','Факт/оцінка',n=>n.act?(n.act.rows+1)/(n.erAll+1):null,1],['ms','Власний час, мс',n=>n.act?n.selfMs:null,1],['lr','Логічні читання',n=>n.act?n.act.lreads:null,1]);
+  const col=C.find(c=>c[0]===state.sort.k)||C[3];
+  let rows=S.nodes.filter(n=>!f||(n.label+' '+n.log+' '+objName(n)).toLowerCase().includes(f));
+  rows.sort((a,b)=>{const x=col[2](a),y=col[2](b);return (typeof x==='string'||typeof y==='string'?String(x).localeCompare(String(y)):((x??-1)-(y??-1)))*state.sort.d});
+  const mx=Math.max(1,...S.nodes.map(n=>n.pct));
+  $('#otable').innerHTML='<thead><tr>'+C.map(c=>'<th tabindex="0" data-k="'+c[0]+'" class="'+(c[3]?'n':'')+'">'+esc(c[1])+(state.sort.k===c[0]?(state.sort.d<0?' ▼':' ▲'):'')+'</th>').join('')+'</tr></thead><tbody>'
+    +rows.map(n=>'<tr class="row'+(state.sel===n?' sel':'')+'" data-id="'+n.id+'">'+C.map(c=>{
+      const v=c[2](n);
+      if(c[0]==='pct')return '<td class="n"><span class="pb" style="width:'+Math.round(n.pct/mx*60)+'px"></span>'+n.pct.toFixed(1)+'%</td>';
+      if(c[0]==='cost')return '<td class="n">'+fmtCost(v)+'</td>';
+      if(c[0]==='rt')return '<td class="n">'+(v==null?'—':v>=1?'×'+fmt(v,1):'÷'+fmt(1/v,1))+'</td>';
+      return '<td class="'+(c[3]?'n':'')+'">'+(c[3]?fmt(v):esc(v))+'</td>';
+    }).join('')+'</tr>').join('')+'</tbody>';
+}
+
+/* ---------- панель деталей ---------- */
+const LABELS={Predicate:'Predicate (фільтр)',HashKeysBuild:'Hash-ключі (build)',HashKeysProbe:'Hash-ключі (probe)',ProbeResidual:'Probe residual',BuildResidual:'Build residual',Residual:'Residual',InnerSideJoinColumns:'Колонки з’єднання (inner)',OuterSideJoinColumns:'Колонки з’єднання (outer)',OuterReferences:'Outer references',GroupBy:'Group by',PassThru:'Pass-through'};
+function seekLines(sp){
+  const out=[];
+  for(const p of kids(sp,'SeekPredicateNew')||[]){
+    for(const k of kid(p,'SeekKeys')?[...kid(p,'SeekKeys').children]:[]){
+      const cols=kid(k,'RangeColumns')?[...kid(k,'RangeColumns').children].map(cref):[];
+      const ex=kid(k,'RangeExpressions')?[...kid(k,'RangeExpressions').children].map(s=>s.getAttribute('ScalarString')||'…'):[];
+      out.push((k.getAttribute('ScanType')||k.localName)+': '+cols.join(', ')+(ex.length?' ← '+ex.join(', '):''));
+    }
+  }
+  return out;
+}
+function sections(n){
+  const out=[],o=n.opEl;if(!o)return out;
+  const sp=kid(o,'SeekPredicates');if(sp)out.push(['Seek-предикати',seekLines(sp)]);
+  for(const c of o.children){
+    const nm=c.localName;
+    if(nm==='Predicate'||LABELS[nm]){
+      const cols=kids(c,'ColumnReference').map(cref),so=kids(c,'ScalarOperator').map(s=>s.getAttribute('ScalarString')||'(складений вираз)');
+      const l=[...(cols.length?[cols.join(', ')]:[]),...so];if(l.length)out.push([LABELS[nm]||nm,l]);
+    }else if(nm==='OrderBy'){
+      out.push(['Order by',kids(c,'OrderByColumn').map(x=>cref(kid(x,'ColumnReference'))+(x.getAttribute('Ascending')==='0'?' DESC':''))]);
+    }else if(nm==='DefinedValues'){
+      const l=kids(c,'DefinedValue').map(d=>{
+        const cr=kid(d,'ColumnReference'),sc=kid(d,'ScalarOperator');
+        return (cr?cref(cr):'?')+' := '+(sc?(sc.getAttribute('ScalarString')||'(складений вираз)'):'');
+      });
+      if(l.length)out.push(['Обчислювані значення ('+l.length+')',l.slice(0,10).concat(l.length>10?['… ще '+(l.length-10)]:[])]);
+    }
+  }
+  const ol=kid(n.el,'OutputList');
+  if(ol){const l=[...ol.children].map(cref);if(l.length)out.push(['Вихідні колонки ('+l.length+')',[l.slice(0,40).join(', ')+(l.length>40?' … ще '+(l.length-40):'')]])}
+  return out;
+}
+function renderSide(){
+  const n=state.sel,S=state.S,el=$('#side');
+  if(!n){el.innerHTML='<h2>Деталі оператора</h2><p class="mu">Оберіть вузол на графі, у таблиці або у списку знахідок.</p>'
+    +'<p class="mu">Знахідок: '+S.finds.length+'. Найдорожчий оператор: #'+[...S.nodes].sort((a,b)=>b.pct-a.pct)[0].id+'.</p>';return}
+  const kv=[['Власна вартість',n.pct.toFixed(2)+'%'],['Вартість піддерева',fmtCost(n.cost)+' ('+(S.total?(n.cost/S.total*100).toFixed(1):0)+'%)'],['Рядків на виконання (оцінка)',fmt(n.er,1)],['Виконань (оцінка)',fmt(n.ex)],['Рядків усього (оцінка)',fmt(n.erAll)]];
+  if(n.rowsRead!=null)kv.push(['Рядків прочитано (оцінка)',fmt(n.rowsRead)]);
+  if(n.tableCard!=null)kv.push(['Рядків у таблиці',fmt(n.tableCard)]);
+  kv.push(['Ширина рядка',fmt(n.rowSize)+' байт'],['Режим',n.a.EstimatedExecutionMode||'Row'],['IO / CPU',fmt(+n.a.EstimateIO,4)+' / '+fmt(+n.a.EstimateCPU,4)]);
+  if(n.act){kv.push(['Рядків (факт)',fmt(n.act.rows)],['Виконань (факт)',fmt(n.act.execs)],['Власний час ≈',fmt(n.selfMs)+' мс'],['CPU',fmt(n.act.cpu)+' мс'],['Логічні читання',fmt(n.act.lreads)],['Фізичні читання',fmt(n.act.preads)])}
+  const fs=S.finds.filter(f=>f.node===n);
+  el.innerHTML='<h2>#'+n.id+' '+esc(n.label)+'</h2><div class="ob">'+esc(n.log&&n.log!==n.phys?n.log:'')+'</div><div class="ob">'+esc(objName(n))+(n.objs[0]&&n.objs[0].IndexKind?' ('+esc(n.objs[0].IndexKind)+')':'')+'</div>'
+    +'<dl class="kv">'+kv.map(x=>'<dt>'+esc(x[0])+'</dt><dd>'+esc(x[1])+'</dd>').join('')+'</dl>'
+    +(fs.length?'<div class="sec"><h5>Знахідки</h5>'+fs.map(f=>'<div class="fi '+f.sev+'"><h3><span class="sv">'+({high:'критично',med:'увага',low:'інфо'})[f.sev]+'</span>'+esc(f.title)+'</h3><p class="fx">'+esc(f.fix)+'</p></div>').join('')+'</div>':'')
+    +sections(n).map(s=>'<div class="sec"><h5>'+esc(s[0])+'</h5><pre>'+esc(s[1].join('\n'))+'</pre></div>').join('')
+    +'<details class="sec"><summary>Усі атрибути вузла</summary><pre>'+esc(Object.entries(n.a).map(([k,v])=>k+' = '+v).join('\n'))+'</pre></details>'
+    +'<p class="mu" style="margin-top:10px">'+(n.parent?'Передає рядки до #'+n.parent.id+'. ':'Корінь плану. ')+(n.children.length?'Читає з: '+n.children.map(c=>'#'+c.id).join(', ')+'.':'Листок плану.')+'</p>';
+}
+
+/* ---------- вкладки ---------- */
+function renderFinds(){
+  const S=state.S;$('#fcount').textContent=S.finds.length;$('#fcount').hidden=!S.finds.length;
+  const sv={high:'критично',med:'увага',low:'інфо'};
+  $('#tab-find').innerHTML=S.finds.length?S.finds.map((f,i)=>'<div class="fi '+f.sev+'"><h3><span class="sv">'+sv[f.sev]+'</span>'+esc(f.title)+'</h3><p>'+esc(f.detail)+'</p>'+(f.fix?'<p class="fx">'+esc(f.fix)+'</p>':'')+(f.code?'<pre>'+esc(f.code)+'</pre>':'')
+    +(f.node?'<p><button type="button" data-goto="'+f.node.id+'">Показати на графі</button></p>':'')+'</div>').join('')
+    :'<p class="mu">Автоматичних зауважень немає. Це не гарантія: перегляньте граф.</p>';
+}
+function renderIdx(){
+  const S=state.S;let h='<h4>Відсутні індекси (пропозиція оптимізатора)</h4>';
+  h+=S.missing.length?S.missing.map(m=>'<p class="mu">Виграш ≈ '+fmt(m.impact,1)+'% · '+esc(m.table)+'</p><pre>'+esc(m.script)+'</pre>').join(''):'<p class="mu">Оптимізатор не запропонував.</p>';
+  h+='<h4>Статистика, яку використав оптимізатор</h4>';
+  const card={};for(const n of S.nodes){const o=n.objs[0];if(o&&n.tableCard!=null)card[strip(o.Table)]=Math.max(card[strip(o.Table)]||0,n.tableCard)}
+  h+=S.stats.length?'<div class="tw"><table><thead><tr><th>Таблиця</th><th>Статистика</th><th>Оновлено</th><th class="n">Змін</th><th class="n">Рядків</th><th class="n">Вибірка</th></tr></thead><tbody>'
+    +[...S.stats].sort((a,b)=>(+b.ModificationCount)-(+a.ModificationCount)).map(s=>{const tc=card[strip(s.Table)];return '<tr><td>'+esc(strip(s.Table))+'</td><td>'+esc(strip(s.Statistics))+'</td><td>'+esc((s.LastUpdate||'').replace('T',' ').slice(0,16))+'</td><td class="n">'+fmt(+s.ModificationCount)+(tc?' ('+(+s.ModificationCount/tc*100).toFixed(0)+'%)':'')+'</td><td class="n">'+(tc?fmt(tc):'—')+'</td><td class="n">'+fmt(+s.SamplingPercent,1)+'%</td></tr>'}).join('')+'</tbody></table></div>':'<p class="mu">Немає даних.</p>';
+  const by=new Map();
+  for(const n of S.nodes){const o=n.objs[0];if(!o)continue;const k=strip(o.Table)+'|'+strip(o.Index||'—');if(!by.has(k))by.set(k,{t:strip(o.Table),i:strip(o.Index||'(heap)'),kind:o.IndexKind||'',ops:[],pct:0});const e=by.get(k);e.ops.push(n);e.pct+=n.pct}
+  h+='<h4>Звернення до таблиць та індексів</h4><div class="tw"><table><thead><tr><th>Таблиця</th><th>Індекс</th><th>Тип</th><th>Оператори</th><th class="n">Сума вартості</th></tr></thead><tbody>'
+    +[...by.values()].sort((a,b)=>b.pct-a.pct).map(e=>'<tr><td>'+esc(e.t)+'</td><td>'+esc(e.i)+'</td><td>'+esc(e.kind)+'</td><td>'+e.ops.map(n=>'<a href="#" data-goto="'+n.id+'">#'+n.id+' '+esc(n.label)+'</a>').join(', ')+'</td><td class="n">'+e.pct.toFixed(1)+'%</td></tr>').join('')+'</tbody></table></div>';
+  if(S.params.length)h+='<h4>Параметри плану</h4><div class="tw"><table><thead><tr><th>Параметр</th><th>Тип</th><th>При компіляції</th><th>При виконанні</th></tr></thead><tbody>'+S.params.map(p=>'<tr><td>'+esc(p.Column)+'</td><td>'+esc(p.ParameterDataType)+'</td><td>'+esc(p.ParameterCompiledValue||'')+'</td><td>'+esc(p.ParameterRuntimeValue||'')+'</td></tr>').join('')+'</tbody></table></div>';
+  $('#tab-idx').innerHTML=h;
+}
+function renderSql(){
+  let t=state.S.text;
+  if($('#fmtSql').checked)t=t.replace(/\s+(FROM|WHERE|(?:LEFT |RIGHT |INNER |FULL |CROSS )?(?:OUTER )?JOIN|GROUP BY|ORDER BY|HAVING|UNION(?: ALL)?|OPTION)\b/gi,'\n$1').replace(/^\(@/,'(@').replace(/,(@\w+ )/g,',\n $1');
+  $('#sqlpre').textContent=t;
+}
+function showTab(t){
+  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));
+  document.querySelectorAll('.tab').forEach(x=>x.hidden=x.id!=='tab-'+t);
+  if(t==='graph')requestAnimationFrame(()=>{if(!state.fitted){const h=[...state.S.nodes].sort((a,b)=>b.pct-a.pct)[0];state.view={k:.8,x:0,y:0};focusNode(h);state.fitted=true}});
+}
+
+/* ---------- завантаження ---------- */
+function copyText(t){
+  const fb=()=>{const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy')}catch(e){}ta.remove()};
+  try{navigator.clipboard.writeText(t).catch(fb)}catch(e){fb()}
+}
+function loadStmt(i){
+  const S=state.plans[i];state.S=S;state.sel=null;state.fitted=false;state.metric='cost';
+  const m=$('#metric');m.innerHTML='<option value="cost">вартість (оцінка)</option>'+(S.hasActual?'<option value="time">власний час (факт)</option><option value="reads">логічні читання (факт)</option>':'');m.value='cost';
+  renderCards(S);renderStrip(S);renderGraph();renderTable();renderFinds();renderIdx();renderSql();renderSide();
+  showTab('graph');
+}
+function loadText(text,name){
+  try{
+    state.plans=parsePlan(text);
+    $('#err').textContent='';$('#empty').hidden=true;$('#app').hidden=false;
+    const sel=$('#stmtSel');sel.innerHTML=state.plans.map((S,i)=>'<option value="'+i+'">'+(i+1)+'. '+esc(S.a.StatementType||'')+' · '+fmtCost(S.total)+' · '+esc(S.text.replace(/^\([^)]*\)\s*/,'').slice(0,60))+'</option>').join('');
+    sel.hidden=state.plans.length<2;
+    loadStmt(0);
+  }catch(e){
+    $('#err').textContent=(name?name+': ':'')+e.message;$('#empty').hidden=false;
+  }
+}
+async function openFile(f){if(f)loadText(await readFile(f),f.name)}
+function init(){
+  initGraphEvents();
+  const fi=$('#file');
+  $('#openBtn').onclick=$('#openBtn2').onclick=()=>fi.click();
+  fi.onchange=()=>{openFile(fi.files[0]);fi.value=''};
+  const dlg=$('#pasteDlg');
+  $('#pasteBtn').onclick=$('#pasteBtn2').onclick=()=>{dlg.showModal();$('#pasteTa').focus()};
+  $('#pasteForm').addEventListener('submit',e=>{if(e.submitter&&e.submitter.value==='ok'){const t=$('#pasteTa').value;setTimeout(()=>loadText(t,''),0)}});
+  window.addEventListener('dragover',e=>{e.preventDefault();$('#drop').classList.add('over')});
+  window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('#drop').classList.remove('over')});
+  window.addEventListener('drop',e=>{e.preventDefault();$('#drop').classList.remove('over');openFile(e.dataTransfer.files[0])});
+  $('#stmtSel').onchange=e=>loadStmt(+e.target.value);
+  $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)showTab(b.dataset.t)});
+  $('#strip').addEventListener('click',e=>{const c=e.target.closest('.chip');if(c)select(state.S.byId.get(+c.dataset.id),true)});
+  $('#strip').addEventListener('keydown',e=>{if(e.key==='Enter'){const c=e.target.closest('.chip');if(c)select(state.S.byId.get(+c.dataset.id),true)}});
+  document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g){e.preventDefault();select(state.S.byId.get(+g.dataset.goto),true)}});
+  $('#otable').addEventListener('click',e=>{
+    const th=e.target.closest('th');
+    if(th){const k=th.dataset.k;state.sort=state.sort.k===k?{k,d:-state.sort.d}:{k,d:-1};renderTable();return}
+    const tr=e.target.closest('tr.row');if(tr)select(state.S.byId.get(+tr.dataset.id),false);
+  });
+  $('#flt').oninput=renderTable;
+  $('#cpSql').onclick=()=>copyText(state.S.text);
+  $('#fmtSql').onchange=renderSql;
+}
+init();
+</script>
+</body>
+</html>
