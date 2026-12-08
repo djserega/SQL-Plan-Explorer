@@ -109,6 +109,17 @@ dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);co
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog textarea{width:100%;height:260px;font:12px var(--mono)}
 .mu{color:var(--mute)}
+#mapbox{position:relative;height:min(72vh,760px);min-height:380px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--bg)}
+.mgrp{position:absolute;box-sizing:border-box;border:1px solid color-mix(in srgb,var(--ink) 30%,transparent)}
+.mgh{position:absolute;left:0;top:0;right:0;height:18px;padding:1px 6px;font-size:11px;font-weight:600;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile{position:absolute;box-sizing:border-box;border:1px solid var(--bg);color:#fff;padding:5px 7px;overflow:hidden;cursor:pointer;line-height:1.15;display:flex;flex-direction:column;gap:2px}
+.tile b{font-variant-numeric:tabular-nums}
+.tile span{font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile small{font-size:11px;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile:hover{filter:brightness(1.12)}
+.tile.sel{outline:3px solid var(--accent);outline-offset:-3px;z-index:3}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 #dropOv{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 16%,transparent);backdrop-filter:blur(2px);pointer-events:none}
 #dropOv[hidden]{display:none}
 #dropOv div{border:3px dashed var(--accent);border-radius:16px;background:var(--card);padding:32px 48px;font-size:20px;font-weight:600}
@@ -142,6 +153,7 @@ dialog textarea{width:100%;height:260px;font:12px var(--mono)}
     <div class="panel">
       <div class="tabs" role="tablist" id="tabs">
         <button role="tab" data-t="graph" aria-selected="true">Граф плану</button>
+        <button role="tab" data-t="map" aria-selected="false">Карта</button>
         <button role="tab" data-t="table" aria-selected="false">Оператори</button>
         <button role="tab" data-t="find" aria-selected="false">Знахідки <span class="badge" id="fcount">0</span></button>
         <button role="tab" data-t="idx" aria-selected="false">Індекси і статистика</button>
@@ -160,6 +172,17 @@ dialog textarea{width:100%;height:260px;font:12px var(--mono)}
         </div>
         <p class="hint">Корінь зліва, дані течуть справа наліво. Товщина лінії відповідає кількості рядків. Колесо миші: масштаб, перетягування: переміщення, клік: деталі вузла.</p>
       </div>
+      <div class="tab" id="tab-map" hidden>
+        <div class="tool">
+          <label for="metric2">Розмір за</label><select id="metric2"></select>
+          <label for="mapGroup">Групувати</label>
+          <select id="mapGroup"><option value="cat">за типом оператора</option><option value="tbl">за таблицею</option><option value="all">без груп</option></select>
+          <label><input type="checkbox" id="mapSmooth" checked> вирівняти масштаб (√)</label>
+        </div>
+        <div id="mapbox" aria-label="Карта операторів"></div>
+        <div class="legend" id="mapLegend"></div>
+        <p class="hint" id="mapHint"></p>
+      </div>
       <div class="tab" id="tab-table" hidden>
         <div class="tool"><label for="flt">Фільтр</label><input id="flt" type="text" placeholder="оператор або таблиця"></div>
         <div class="tw"><table id="otable"></table></div>
@@ -168,6 +191,7 @@ dialog textarea{width:100%;height:260px;font:12px var(--mono)}
       <div class="tab" id="tab-idx" hidden></div>
       <div class="tab" id="tab-sql" hidden>
         <div class="tool"><button id="cpSql" type="button">Копіювати SQL</button><label><input type="checkbox" id="fmtSql" checked> розбити по ключових словах</label></div>
+        <p class="hint" id="sqlWarn" hidden></p>
         <pre id="sqlpre"></pre>
       </div>
     </div>
@@ -262,6 +286,10 @@ function buildStmt(st,rootA){
     const cs=n.children.reduce((s,c)=>s+c.cost,0);
     n.self=Math.max(0,n.cost-cs);
     n.pct=S.total?n.self/S.total*100:0;
+  }
+  {
+    const sum=f=>S.nodes.reduce((t,n)=>t+f(n),0),sr=sum(n=>n.erAll),sb=sum(n=>n.erAll*n.rowSize),se=sum(n=>n.ex);
+    for(const n of S.nodes){n.rowsPct=sr?n.erAll/sr*100:0;n.bytesPct=sb?n.erAll*n.rowSize/sb*100:0;n.exPct=se?n.ex/se*100:0}
   }
   if(S.hasActual){
     const rootEl_=S.root.act?S.root.act.elapsed:0;
@@ -416,10 +444,11 @@ function renderCards(S){
   ];
   $('#cards').innerHTML=c.map(x=>'<div class="cd"><div class="l">'+esc(x[0])+'</div><div class="v">'+esc(x[1])+'</div><div class="s">'+esc(x[2])+'</div></div>').join('');
 }
-function metricVal(n){return state.metric==='time'?(n.timePct||0):state.metric==='reads'?(n.readPct||0):n.pct}
+function metricVal(n){const m=state.metric;return m==='time'?(n.timePct||0):m==='reads'?(n.readPct||0):m==='rows'?n.rowsPct:m==='bytes'?n.bytesPct:m==='execs'?n.exPct:n.pct}
+const SHARE=['rows','bytes','execs'];
 function renderStrip(S){
   const top=[...S.nodes].sort((a,b)=>metricVal(b)-metricVal(a)).slice(0,6).filter(n=>metricVal(n)>0);
-  $('#strip').innerHTML='<span class="t">Найдорожчі оператори:</span>'+top.map(n=>'<span class="chip" data-id="'+n.id+'" tabindex="0">#'+n.id+' '+esc(n.label)+(objName(n)?' · '+esc(objName(n)):'')+' <b>'+metricVal(n).toFixed(1)+'%</b></span>').join('');
+  $('#strip').innerHTML='<span class="t">'+(SHARE.includes(state.metric)?'Лідери за показником (частка від суми по операторах):':'Найдорожчі оператори:')+'</span>'+top.map(n=>'<span class="chip" data-id="'+n.id+'" tabindex="0">#'+n.id+' '+esc(n.label)+(objName(n)?' · '+esc(objName(n)):'')+' <b>'+metricVal(n).toFixed(1)+'%</b></span>').join('');
 }
 
 /* ---------- граф ---------- */
@@ -437,7 +466,7 @@ function layout(S){
 function descCount(n){return n.children.reduce((s,c)=>s+1+descCount(c),0)}
 function renderGraph(){
   const S=state.S;layout(S);
-  const mx=25;
+  const mx=SHARE.includes(state.metric)?Math.max(5,...S.nodes.map(metricVal)):25;
   let html='',paths='';
   for(const n of S.nodes){
     if(!n.vis)continue;
@@ -470,7 +499,7 @@ function focusNode(n){
 function expandTo(n){for(let p=n.parent;p;p=p.parent)p.collapsed=false}
 function select(n,focus){
   state.sel=n;if(n)expandTo(n);
-  renderGraph();renderTable();renderSide();
+  renderGraph();renderTable();renderSide();renderMap();
   if(focus){showTab('graph');requestAnimationFrame(()=>focusNode(n))}
 }
 function initGraphEvents(){
@@ -499,7 +528,70 @@ function initGraphEvents(){
   $('#z100').onclick=()=>{state.view.k=1;applyView()};
   $('#expAll').onclick=()=>{state.S.nodes.forEach(n=>n.collapsed=false);renderGraph()};
   $('#colAll').onclick=()=>{state.S.nodes.forEach(n=>{n.collapsed=n.depth>=3&&n.children.length>0&&n.depth%1===0&&n.depth===3});renderGraph();fitView()};
-  $('#metric').onchange=e=>{state.metric=e.target.value;renderStrip(state.S);renderGraph();renderTable()};
+  const onMetric=e=>{state.metric=e.target.value;$('#metric').value=$('#metric2').value=state.metric;renderStrip(state.S);renderGraph();renderTable();renderMap()};
+  $('#metric').onchange=$('#metric2').onchange=onMetric;
+  $('#mapGroup').onchange=$('#mapSmooth').onchange=renderMap;
+  $('#mapbox').addEventListener('click',e=>{const t=e.target.closest('.tile');if(t)select(state.S.byId.get(+t.dataset.id),false)});
+  if('ResizeObserver' in window)new ResizeObserver(()=>renderMap()).observe($('#mapbox'));
+}
+
+/* ---------- карта (treemap) ---------- */
+const CATS=[{k:'scan',n:'Скани',c:'#d6453d'},{k:'seek',n:'Seek і lookup',c:'#2f9e6a'},{k:'join',n:'З’єднання',c:'#3b7ddd'},{k:'aggr',n:'Агрегація',c:'#8b5cc6'},{k:'sort',n:'Sort, Top, Spool',c:'#c77700'},{k:'other',n:'Інше',c:'#6b7487'}];
+function catOf(n){
+  const p=n.phys,l=n.log||'';
+  if(n.isLookup||/Seek|Lookup/.test(p))return 'seek';
+  if(/Scan/.test(p)&&p!=='Constant Scan')return 'scan';
+  if(/Aggregate|Distinct/.test(p)||/Aggregate|Distinct/.test(l))return 'aggr';
+  if(['Nested Loops','Merge Join','Hash Match','Adaptive Join'].includes(p)||/Join/.test(l))return 'join';
+  if(p==='Sort'||/Spool/.test(p)||p==='Top')return 'sort';
+  return 'other';
+}
+function squarify(items,x,y,w,h){
+  const out=[];let rest=items.slice();
+  while(rest.length){
+    const short=Math.min(w,h);
+    const worst=(r,sum)=>{const mx=Math.max(...r.map(i=>i.a)),mn=Math.min(...r.map(i=>i.a));return Math.max(short*short*mx/(sum*sum),sum*sum/(short*short*mn))};
+    let row=[rest[0]],sum=rest[0].a,i=1;
+    while(i<rest.length){const nr=row.concat(rest[i]),ns=sum+rest[i].a;if(worst(nr,ns)<=worst(row,sum)){row=nr;sum=ns;i++}else break}
+    const th=sum/short;
+    if(w>=h){let cy=y;for(const it of row){const ih=it.a/th;out.push({it,x,y:cy,w:th,h:ih});cy+=ih}x+=th;w-=th}
+    else{let cx=x;for(const it of row){const iw=it.a/th;out.push({it,x:cx,y,w:iw,h:th});cx+=iw}y+=th;h-=th}
+    rest=rest.slice(row.length);
+  }
+  return out;
+}
+function renderMap(){
+  const box=$('#mapbox');
+  if(!box||!state.S||$('#tab-map').hidden)return;
+  const W=box.clientWidth,H=box.clientHeight;if(W<50||H<50)return;
+  const S=state.S,mode=$('#mapGroup').value,smooth=$('#mapSmooth').checked;
+  const items=S.nodes.map(n=>({n,raw:metricVal(n),cat:catOf(n)})).filter(i=>i.raw>0.0001);
+  items.forEach(i=>i.v=smooth?Math.sqrt(i.raw):i.raw);
+  const gk=i=>mode==='cat'?(CATS.find(c=>c.k===i.cat).n):mode==='tbl'?(i.n.objs[0]?strip(i.n.objs[0].Table):'без таблиці'):'';
+  const groups=new Map();
+  for(const i of items){const k=gk(i);if(!groups.has(k))groups.set(k,{k,items:[],v:0,raw:0});const g=groups.get(k);g.items.push(i);g.v+=i.v;g.raw+=i.raw}
+  const gl=[...groups.values()].sort((a,b)=>b.v-a.v);
+  const tot=gl.reduce((s,g)=>s+g.v,0)||1;
+  gl.forEach(g=>{g.a=g.v/tot*W*H;g.items.sort((a,b)=>b.v-a.v)});
+  let html='';
+  for(const gr of squarify(gl,0,0,W,H)){
+    const g=gr.it,grouped=mode!=='all';
+    let x=gr.x,y=gr.y,w=gr.w,h=gr.h,hd=0;
+    if(grouped){html+='<div class="mgrp" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px">'+(w>60&&h>40?'<div class="mgh">'+esc(g.k)+' · '+g.raw.toFixed(1)+'%</div>':'')+'</div>';if(w>60&&h>40)hd=18;x+=1;y+=1+hd;w-=2;h-=2+hd}
+    if(w<2||h<2)continue;
+    const area=w*h,sum=g.items.reduce((s,i)=>s+i.v,0);
+    g.items.forEach(i=>i.a=i.v/sum*area);
+    for(const r of squarify(g.items,x,y,w,h)){
+      const i=r.it,n=i.n,big=r.w>=90&&r.h>=48,mid=r.w>=44&&r.h>=26;
+      const fs=Math.max(10,Math.min(30,Math.sqrt(r.w*r.h)/7,(r.w-14)/3.6));
+      const tip='#'+n.id+' '+n.label+(objName(n)?'\n'+objName(n):'')+'\n'+i.raw.toFixed(2)+'%';
+      html+='<div class="tile'+(state.sel===n?' sel':'')+'" data-id="'+n.id+'" title="'+esc(tip)+'" style="left:'+r.x+'px;top:'+r.y+'px;width:'+r.w+'px;height:'+r.h+'px;background:'+CATS.find(c=>c.k===i.cat).c+'">'
+        +(mid?'<b style="font-size:'+fs.toFixed(0)+'px">'+i.raw.toFixed(1)+'%</b>':'')+(big?'<span>'+esc(n.label)+'</span><small>'+esc(objName(n)||n.log)+'</small>':'')+'</div>';
+    }
+  }
+  box.innerHTML=html;
+  $('#mapLegend').innerHTML=CATS.map(c=>'<span><i style="background:'+c.c+'"></i>'+esc(c.n)+'</span>').join('');
+  $('#mapHint').textContent='Площа плитки пропорційна внеску оператора. Показано '+items.length+' із '+S.nodes.length+' операторів, решта має нульовий показник. Клік по плитці відкриває деталі.';
 }
 
 /* ---------- таблиця операторів ---------- */
@@ -600,10 +692,14 @@ function renderSql(){
   let t=state.S.text;
   if($('#fmtSql').checked)t=t.replace(/\s+(FROM|WHERE|(?:LEFT |RIGHT |INNER |FULL |CROSS )?(?:OUTER )?JOIN|GROUP BY|ORDER BY|HAVING|UNION(?: ALL)?|OPTION)\b/gi,'\n$1').replace(/^\(@/,'(@').replace(/,(@\w+ )/g,',\n $1');
   $('#sqlpre').textContent=t;
+  const w=$('#sqlWarn'),len=state.S.text.length;
+  w.hidden=len<3990;
+  w.textContent='Текст запиту обрізано: SQL Server записує в план не більше ≈4000 символів StatementText (тут '+fmt(len)+'). Це обмеження самого плану, а не читалки. Повний текст шукайте в SSMS, Query Store або в джерелі, звідки взято план.';
 }
 function showTab(t){
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));
   document.querySelectorAll('.tab').forEach(x=>x.hidden=x.id!=='tab-'+t);
+  if(t==='map')requestAnimationFrame(renderMap);
   if(t==='graph')requestAnimationFrame(()=>{if(!state.fitted){const h=[...state.S.nodes].sort((a,b)=>b.pct-a.pct)[0];state.view={k:.8,x:0,y:0};focusNode(h);state.fitted=true}});
 }
 
@@ -614,7 +710,7 @@ function copyText(t){
 }
 function loadStmt(i){
   const S=state.plans[i];state.S=S;state.sel=null;state.fitted=false;state.metric='cost';
-  const m=$('#metric');m.innerHTML='<option value="cost">вартість (оцінка)</option>'+(S.hasActual?'<option value="time">власний час (факт)</option><option value="reads">логічні читання (факт)</option>':'');m.value='cost';
+  const m=$('#metric');m.innerHTML='<option value="cost">вартість (оцінка)</option>'+(S.hasActual?'<option value="time">власний час (факт)</option><option value="reads">логічні читання (факт)</option>':'')+'<option value="rows">рядки (оцінка)</option><option value="bytes">обсяг даних: рядки × ширина (оцінка)</option><option value="execs">виконання (оцінка)</option>';m.value='cost';$('#metric2').innerHTML=m.innerHTML;$('#metric2').value='cost';
   renderCards(S);renderStrip(S);renderGraph();renderTable();renderFinds();renderIdx();renderSql();renderSide();
   showTab('graph');
 }
